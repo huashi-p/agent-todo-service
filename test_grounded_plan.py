@@ -123,10 +123,13 @@ def test_playbook_uses_curated_template(monkeypatch):
         "collect_learning_resources",
         fake_resources,
     )
+    async def fake_cache_set(*args, **kwargs):
+        return None
+
     monkeypatch.setattr(
         grounded_plan_service,
         "cache_set",
-        lambda *args, **kwargs: None,
+        fake_cache_set,
     )
 
     result = asyncio.run(
@@ -209,10 +212,13 @@ def test_model_failure_uses_basic_fallback(monkeypatch):
         "generate_model_only_item",
         fake_model_only,
     )
+    async def fake_cache_set(*args, **kwargs):
+        return None
+
     monkeypatch.setattr(
         grounded_plan_service,
         "cache_set",
-        lambda *args, **kwargs: None,
+        fake_cache_set,
     )
 
     result = asyncio.run(
@@ -376,6 +382,9 @@ def test_plan_candidates_exclude_non_learning_requirements(
     monkeypatch,
 ):
     matched = {
+        "application_id": 8,
+        "company": "测试公司",
+        "title": "运营实习生",
         "matches": [
             {
                 "requirement": "接受加班和调休",
@@ -393,18 +402,6 @@ def test_plan_candidates_exclude_non_learning_requirements(
             },
         ]
     }
-    template = {
-        "application_id": 8,
-        "ok": True,
-        "items": [],
-        "unsupported": [],
-        "total_hours": 0,
-        "estimated_weeks": 0,
-        "validation_errors": [],
-        "requires_confirmation": True,
-        "saved": False,
-    }
-
     async def fake_match(application_id):
         return json.dumps(matched, ensure_ascii=False)
 
@@ -413,15 +410,6 @@ def test_plan_candidates_exclude_non_learning_requirements(
         "match_resume_evidence_with_model",
         fake_match,
     )
-    monkeypatch.setattr(
-        grounded_plan_service,
-        "build_learning_plan",
-        lambda application_id, hours: json.dumps(
-            template,
-            ensure_ascii=False,
-        ),
-    )
-
     result_template, candidates = asyncio.run(
         grounded_plan_service.build_plan_candidates(
             8,
@@ -466,6 +454,83 @@ def test_tool_fallback_is_role_neutral():
         "设计工具基础操作",
         "设计协作流程",
     ]
+
+
+def test_save_grounded_plan_uses_cached_items(monkeypatch):
+    cached_items = [
+        {
+            "requirement": "熟悉 Excel",
+            "sources": [],
+        }
+    ]
+    captured = {}
+    cleared = []
+
+    async def fake_cache_get(key):
+        return json.dumps(
+            {"items": cached_items},
+            ensure_ascii=False,
+        )
+
+    monkeypatch.setattr(
+        grounded_plan_service,
+        "cache_get",
+        fake_cache_get,
+    )
+
+    async def fake_cache_clear(key):
+        cleared.append(key)
+
+    monkeypatch.setattr(
+        grounded_plan_service,
+        "cache_clear",
+        fake_cache_clear,
+    )
+
+    def fake_save_learning_plan(
+        application_id,
+        items,
+        confirmed=False,
+        available_hours_per_week=10,
+    ):
+        captured.update(
+            {
+                "application_id": application_id,
+                "items": items,
+                "confirmed": confirmed,
+                "hours": available_hours_per_week,
+            }
+        )
+        return json.dumps(
+            {
+                "ok": True,
+                "saved": True,
+            },
+            ensure_ascii=False,
+        )
+
+    monkeypatch.setattr(
+        grounded_plan_service,
+        "save_learning_plan",
+        fake_save_learning_plan,
+    )
+
+    result = asyncio.run(
+        grounded_plan_service.save_grounded_learning_plan(
+            7,
+            available_hours_per_week=12,
+            confirmed=True,
+        )
+    )
+
+    assert json.loads(result)["saved"] is True
+    assert captured == {
+        "application_id": 7,
+        "items": cached_items,
+        "confirmed": True,
+        "hours": 12,
+    }
+    assert cleared == ["learning_plan_grounded:7"]
 
 def test_string_citation_is_supported():
     payload = {

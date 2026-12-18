@@ -1,11 +1,9 @@
-import json
-
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from application_service import dump, normalize_text, tool_error
 from database import engine
-from evidence_service import SKILL_ALIASES, match_resume_evidence
+from evidence_service import SKILL_ALIASES
 from models import (
     JobApplication,
     LearningPlanItem,
@@ -27,6 +25,36 @@ def find_playbook_key(requirement):
             return key
 
     return None
+
+
+def build_playbook_plan_item(match):
+    key = find_playbook_key(match["requirement"])
+
+    if key is None:
+        return None
+
+    book = SKILL_PLAYBOOKS[key]
+
+    return {
+        "requirement": match["requirement"],
+        "playbook_key": key,
+        "current_status": match["match_status"],
+        "current_evidence": match.get("evidence", []),
+        "title": f"{key.upper()} 技能进阶",
+        "objective": book["objective"],
+        "target_level": book["target_level"],
+        "prerequisites": list(book["prerequisites"]),
+        "steps": list(book["steps"]),
+        "exercise": book["exercise"],
+        "deliverable": book["deliverable"],
+        "acceptance_criteria": list(
+            book["acceptance_criteria"]
+        ),
+        "estimated_hours": book["estimated_hours"],
+        "sources": [],
+        "status": "draft",
+    }
+
 
 def validate_plan_items(items, available_hours_per_week):
     errors = []
@@ -55,78 +83,6 @@ def validate_plan_items(items, available_hours_per_week):
             errors.append(f"{label}目标等级不合法")
 
     return total_hours, errors
-
-def build_learning_plan(
-    application_id,
-    available_hours_per_week=10,
-):
-    matched = json.loads(match_resume_evidence(application_id))
-
-    if "matches" not in matched:
-        return dump(matched)
-
-    items = []
-    unsupported = []
-
-    for match in matched["matches"]:
-        if match["match_status"] == "matched":
-            continue
-
-        key = find_playbook_key(match["requirement"])
-
-        if key is None:
-            unsupported.append(
-                {
-                    "requirement": match["requirement"],
-                    "match_status": match["match_status"],
-                    "reason": "还没有对应技能模板",
-                }
-            )
-            continue
-
-        book = SKILL_PLAYBOOKS[key]
-        items.append(
-            {
-                "requirement": match["requirement"],
-                "playbook_key": key,
-                "current_status": match["match_status"],
-                "current_evidence": match.get("evidence", []),
-                "title": f"{key.upper()} 技能进阶",
-                "objective": book["objective"],
-                "target_level": book["target_level"],
-                "prerequisites": list(book["prerequisites"]),
-                "steps": list(book["steps"]),
-                "exercise": book["exercise"],
-                "deliverable": book["deliverable"],
-                "acceptance_criteria": list(book["acceptance_criteria"]),
-                "estimated_hours": book["estimated_hours"],
-                "sources": [],
-                "status": "draft",
-            }
-        )
-
-    total_hours, errors = validate_plan_items(
-        items,
-        int(available_hours_per_week),
-    )
-    weekly_hours = max(1, int(available_hours_per_week))
-    estimated_weeks = (
-                              total_hours + weekly_hours - 1
-                      ) // weekly_hours
-
-    return dump(
-        {
-            "ok": not errors,
-            "application_id": int(application_id),
-            "items": items,
-            "unsupported": unsupported,
-            "total_hours": total_hours,
-            "estimated_weeks": estimated_weeks,
-            "validation_errors": errors,
-            "requires_confirmation": True,
-            "saved": False,
-        }
-    )
 
 def save_learning_plan(
     application_id,
@@ -248,38 +204,3 @@ def save_learning_plan(
                 "total_hours": total_hours,
             }
         )
-
-def save_generated_learning_plan(
-    application_id,
-    available_hours_per_week=10,
-    confirmed=False,
-):
-    if not confirmed:
-        return tool_error(
-            "confirmation_required",
-            "保存学习计划前必须得到用户确认",
-        )
-
-    draft = json.loads(
-        build_learning_plan(
-            application_id,
-            available_hours_per_week,
-        )
-    )
-
-    if not draft.get("items"):
-        return dump(
-            {
-                "ok": False,
-                "error_code": "no_supported_plan",
-                "message": "当前没有可生成的技能模板",
-                "unsupported": draft.get("unsupported", []),
-            }
-        )
-
-    return save_learning_plan(
-        application_id,
-        draft["items"],
-        confirmed=confirmed,
-        available_hours_per_week=available_hours_per_week,
-    )

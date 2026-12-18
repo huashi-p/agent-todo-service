@@ -93,6 +93,60 @@ class JobApplicationCreateRequest(BaseModel):
     )
 
 
+class ApplicationCreatedResponse(BaseModel):
+    ok: bool
+    message: str
+    application_id: int
+    company: str
+    title: str
+
+
+class ApplicationListItemResponse(BaseModel):
+    id: int
+    company: str
+    title: str
+    location: str | None
+    current_status: str
+    deadline: datetime | None
+    updated_at: datetime
+
+
+class ApplicationListResponse(BaseModel):
+    count: int
+    applications: list[ApplicationListItemResponse]
+
+
+class ApplicationStatusEventResponse(BaseModel):
+    from_status: str | None
+    to_status: str
+    note: str
+    created_at: datetime
+
+
+class ApplicationTaskResponse(BaseModel):
+    id: int
+    title: str
+    task_type: str
+    due_at: datetime | None
+    status: str
+    note: str
+
+
+class ApplicationDetailResponse(BaseModel):
+    id: int
+    company: str
+    title: str
+    location: str | None
+    source_url: str | None
+    current_status: str
+    deadline: datetime | None
+    requirements: list[str]
+    created_at: datetime
+    updated_at: datetime
+    history: list[ApplicationStatusEventResponse]
+    tasks: list[ApplicationTaskResponse]
+
+
 class JobDescriptionParseRequest(BaseModel):
     description: str = Field(
         min_length=10,
@@ -149,7 +203,6 @@ class LearningPlanSaveRequest(BaseModel):
         ge=1,
         le=40,
     )
-    items: list[dict]
     confirmed: bool = False
 
 class ResourceSourceStatus(BaseModel):

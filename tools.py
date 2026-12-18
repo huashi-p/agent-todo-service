@@ -16,10 +16,6 @@ from task_service import (
     list_application_tasks,
 )
 
-from learning_plan_service import (
-    build_learning_plan,
-    save_generated_learning_plan,
-)
 from grounded_plan_service import (
     build_grounded_learning_plan,
     save_grounded_learning_plan,

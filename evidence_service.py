@@ -1,3 +1,4 @@
+import asyncio
 import json
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -9,6 +10,8 @@ from models import (
     EvidenceDocument,
     JobApplication,
 )
+
+MODEL_MATCH_TIMEOUT = 120.0
 
 
 SKILL_ALIASES = {
@@ -317,10 +320,13 @@ async def match_resume_evidence_with_model(
         return dump(fallback)
 
     try:
-        payload = await match_requirements_with_model(
-            application_data["requirements"],
-            chunks,
-            job_description=application_data["description"],
+        payload = await asyncio.wait_for(
+            match_requirements_with_model(
+                application_data["requirements"],
+                chunks,
+                job_description=application_data["description"],
+            ),
+            timeout=MODEL_MATCH_TIMEOUT,
         )
 
         return dump(

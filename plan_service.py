@@ -1,12 +1,16 @@
 import json
 
 from application_service import dump
-from evidence_service import match_resume_evidence
+from evidence_service import (
+    match_resume_evidence_with_model,
+)
 
 
-def build_preparation_plan(application_id):
+async def build_preparation_plan(application_id):
     matched = json.loads(
-        match_resume_evidence(application_id)
+        await match_resume_evidence_with_model(
+            application_id
+        )
     )
 
     if "matches" not in matched:
@@ -16,6 +20,9 @@ def build_preparation_plan(application_id):
 
     for item in matched["matches"]:
         requirement = item["requirement"]
+
+        if item["match_status"] == "not_applicable":
+            continue
 
         if item["match_status"] == "missing":
             drafts.append(

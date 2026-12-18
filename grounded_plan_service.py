@@ -4,7 +4,7 @@ import os
 from openai import AsyncOpenAI
 
 from learning_plan_service import (
-    build_learning_plan,
+    build_playbook_plan_item,
     save_learning_plan,
     validate_plan_items,
 )
@@ -16,7 +16,7 @@ from evidence_service import (
 )
 from requirement_policy import get_category_policy
 
-from cache import cache_get, cache_set
+from cache import cache_clear, cache_get, cache_set
 
 
 def grounded_draft_cache_key(application_id):
@@ -275,15 +275,18 @@ async def build_plan_candidates(
     if "matches" not in matched:
         return matched, []
 
-    template = json.loads(
-        build_learning_plan(
-            application_id,
-            available_hours,
-        )
-    )
-    templates_by_requirement = {
-        item["requirement"]: item
-        for item in template.get("items", [])
+    template = {
+        "application_id": matched["application_id"],
+        "company": matched.get("company", ""),
+        "title": matched.get("title", ""),
+        "ok": True,
+        "items": [],
+        "unsupported": [],
+        "total_hours": 0,
+        "estimated_weeks": 0,
+        "validation_errors": [],
+        "requires_confirmation": True,
+        "saved": False,
     }
     candidates = []
     planning_exclusions = []
@@ -309,7 +312,7 @@ async def build_plan_candidates(
             continue
 
         base_item = (
-            templates_by_requirement.get(requirement)
+            build_playbook_plan_item(match)
             or make_generic_base(match, available_hours)
         )
         base_item = dict(base_item)
@@ -481,10 +484,14 @@ async def build_grounded_learning_plan(
 
         plan_items.append(enhanced)
 
-    _, validation_errors = validate_plan_items(
+    total_hours, validation_errors = validate_plan_items(
         plan_items,
         int(available_hours_per_week),
     )
+    weekly_hours = max(1, int(available_hours_per_week))
+    estimated_weeks = (
+        total_hours + weekly_hours - 1
+    ) // weekly_hours
 
     result = {
         **template,
@@ -493,11 +500,16 @@ async def build_grounded_learning_plan(
         "items": plan_items,
         "validation_errors": validation_errors,
         "resource_errors": resource_errors,
+        "total_hours": total_hours,
+        "estimated_weeks": estimated_weeks,
+        "available_hours_per_week": int(
+            available_hours_per_week
+        ),
         "requires_confirmation": True,
         "saved": False,
     }
 
-    cache_set(
+    await cache_set(
         grounded_draft_cache_key(application_id),
         json.dumps(
             result,
@@ -506,6 +518,27 @@ async def build_grounded_learning_plan(
         ttl=900,
     )
     return result
+
+
+async def get_grounded_learning_plan_draft(
+    application_id,
+):
+    cached = await cache_get(
+        grounded_draft_cache_key(application_id)
+    )
+
+    if not cached:
+        return {
+            "ok": False,
+            "error_code": "draft_not_found",
+            "message": "联网计划草稿不存在或已过期",
+        }
+
+    return {
+        "ok": True,
+        "draft": json.loads(cached),
+    }
+
 
 async def save_grounded_learning_plan(
     application_id,
@@ -522,7 +555,7 @@ async def save_grounded_learning_plan(
             ensure_ascii=False,
         )
 
-    cached = cache_get(
+    cached = await cache_get(
         grounded_draft_cache_key(application_id)
     )
     if not cached:
@@ -536,10 +569,17 @@ async def save_grounded_learning_plan(
         )
 
     draft = json.loads(cached)
-    return save_learning_plan(
+    result = save_learning_plan(
         application_id,
         draft["items"],
         confirmed=True,
         available_hours_per_week=available_hours_per_week,
     )
+
+    if json.loads(result).get("ok"):
+        await cache_clear(
+            grounded_draft_cache_key(application_id)
+        )
+
+    return result
 

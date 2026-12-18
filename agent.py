@@ -17,6 +17,41 @@ client = AsyncOpenAI(
     base_url="https://api.deepseek.com",
 )
 
+DEFAULT_TOOL_TIMEOUT = 30.0
+TOOL_TIMEOUTS = {
+    "parse_job_json": 90.0,
+    "match_resume_evidence": 180.0,
+    "build_learning_plan": 240.0,
+}
+
+
+def get_tool_timeout(name):
+    return TOOL_TIMEOUTS.get(name, DEFAULT_TOOL_TIMEOUT)
+
+
+async def execute_tool_call(name, args):
+    func = TOOL_FUNCTIONS.get(name)
+
+    if func is None:
+        return f"没有这个工具：{name}"
+
+    timeout = get_tool_timeout(name)
+
+    try:
+        if inspect.iscoroutinefunction(func):
+            operation = func(**args)
+        else:
+            operation = run_in_threadpool(func, **args)
+
+        return await asyncio.wait_for(
+            operation,
+            timeout=timeout,
+        )
+    except asyncio.TimeoutError:
+        return f"工具执行超时：{name} 超过 {timeout:g} 秒"
+    except Exception as error:
+        return f"工具执行出错：{error}"
+
 
 async def summarize_history(messages):
     lines = []
@@ -77,7 +112,10 @@ async def run_agent(question, history=None, max_steps=5):
         messages.append(msg)
 
         if not msg.tool_calls:
-            return msg.content
+            return (
+                msg.content
+                or "模型没有返回文字回答，请重试。"
+            )
 
         for call in msg.tool_calls:
             name = call.function.name
@@ -87,18 +125,7 @@ async def run_agent(question, history=None, max_steps=5):
             except json.JSONDecodeError:
                 result = f"参数格式不对：{call.function.arguments}"
             else:
-                func = TOOL_FUNCTIONS.get(name)
-
-                if func is None:
-                    result = f"没有这个工具：{name}"
-                else:
-                    try:
-                        if inspect.iscoroutinefunction(func):
-                            result = await func(**args)
-                        else:
-                            result = await run_in_threadpool(func, **args)
-                    except Exception as e:
-                        result = f"工具执行出错：{e}"
+                result = await execute_tool_call(name, args)
 
             messages.append(
                 {

@@ -9,7 +9,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from agent import run_agent
-from cache import TODOS_CACHE_KEY, cache_clear, cache_get, cache_set
+from cache import (
+    TODOS_CACHE_KEY,
+    cache_clear_sync,
+    cache_get_sync,
+    cache_set_sync,
+)
 from database import Base, engine, get_db
 from application_service import create_application
 from job_parser import parse_job_description
@@ -25,15 +30,14 @@ from models import (
     Todo,
     User,
 )
-from learning_plan_service import (
-    build_learning_plan,
-    save_learning_plan,
-)
 from models import (
     LearningPlanItem,
     SkillRequirement,
 )
 from schemas import (
+    ApplicationCreatedResponse,
+    ApplicationDetailResponse,
+    ApplicationListResponse,
     ApplicationStatusUpdateRequest,
     ApplicationTaskCreateRequest,
     GroundedLearningPlanDraftRequest,
@@ -44,6 +48,8 @@ from schemas import (
 )
 from grounded_plan_service import (
     build_grounded_learning_plan,
+    get_grounded_learning_plan_draft,
+    save_grounded_learning_plan,
 )
 from schemas import AskRequest, TodoDone, TodoIn, TodoOut, UserIn, UserOut
 import asyncio
@@ -187,14 +193,14 @@ def create_todo(todo: TodoIn, db: Session = Depends(get_db)):
     db.add(item)
     db.commit()
     db.refresh(item)
-    cache_clear(TODOS_CACHE_KEY)
+    cache_clear_sync(TODOS_CACHE_KEY)
     return item
 
 
 @app.get("/todos", response_model=list[TodoOut])
 def list_todos(done: bool | None = None, db: Session = Depends(get_db)):
     if done is None:
-        cached = cache_get(TODOS_CACHE_KEY)
+        cached = cache_get_sync(TODOS_CACHE_KEY)
         if cached is not None:
             return json.loads(cached)
 
@@ -207,7 +213,10 @@ def list_todos(done: bool | None = None, db: Session = Depends(get_db)):
         payload = [
             TodoOut.model_validate(item).model_dump(mode="json") for item in items
         ]
-        cache_set(TODOS_CACHE_KEY, json.dumps(payload, ensure_ascii=False))
+        cache_set_sync(
+            TODOS_CACHE_KEY,
+            json.dumps(payload, ensure_ascii=False),
+        )
     return items
 
 
@@ -247,7 +256,7 @@ def set_todo_done(todo_id: int, body: TodoDone, db: Session = Depends(get_db)):
     item.done = body.done
     db.commit()
     db.refresh(item)
-    cache_clear(TODOS_CACHE_KEY)
+    cache_clear_sync(TODOS_CACHE_KEY)
     return item
 
 @app.delete("/users/{user_id}", status_code=204)
@@ -257,9 +266,8 @@ def delete_user(user_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="没有这个用户")
     db.delete(item)
     db.commit()
-    cache_clear(TODOS_CACHE_KEY)
+    cache_clear_sync(TODOS_CACHE_KEY)
     return None
-
 
 
 @app.delete("/todos/{todo_id}", status_code=204)
@@ -269,7 +277,7 @@ def delete_todo(todo_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="没有这个任务")
     db.delete(item)
     db.commit()
-    cache_clear(TODOS_CACHE_KEY)
+    cache_clear_sync(TODOS_CACHE_KEY)
     return None
 
 
@@ -322,7 +330,11 @@ async def parse_job_record(
     return parsed.model_dump(mode="json")
 
 
-@app.post("/api/applications", status_code=201)
+@app.post(
+    "/api/applications",
+    response_model=ApplicationCreatedResponse,
+    status_code=201,
+)
 def create_application_record(
     body: JobApplicationCreateRequest,
 ):
@@ -466,7 +478,10 @@ def complete_application_task_record(
     return result
 
 
-@app.get("/api/applications")
+@app.get(
+    "/api/applications",
+    response_model=ApplicationListResponse,
+)
 def list_application_records(
     limit: int = 50,
     db: Session = Depends(get_db),
@@ -493,7 +508,10 @@ def list_application_records(
             for item in items
         ],
     }
-@app.get("/api/applications/{application_id}")
+@app.get(
+    "/api/applications/{application_id}",
+    response_model=ApplicationDetailResponse,
+)
 def get_application_detail(
     application_id: int,
     db: Session = Depends(get_db),
@@ -588,15 +606,34 @@ async def create_grounded_learning_plan_draft(
     )
 
 
+@app.get(
+    "/api/applications/{application_id}"
+    "/learning-plan/grounded-draft"
+)
+async def get_grounded_learning_plan_draft_record(
+    application_id: int,
+):
+    result = await get_grounded_learning_plan_draft(
+        application_id
+    )
+
+    if not result.get("ok"):
+        raise HTTPException(
+            status_code=404,
+            detail=result,
+        )
+
+    return result
+
+
 @app.post("/api/applications/{application_id}/learning-plan")
-def create_saved_learning_plan(
+async def create_saved_learning_plan(
     application_id: int,
     body: LearningPlanSaveRequest,
 ):
     result = json.loads(
-        save_learning_plan(
+        await save_grounded_learning_plan(
             application_id,
-            body.items,
             confirmed=body.confirmed,
             available_hours_per_week=(
                 body.available_hours_per_week

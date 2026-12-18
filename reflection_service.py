@@ -1,6 +1,14 @@
 from application_service import dump
 
 
+VALID_MATCH_STATUSES = {
+    "matched",
+    "partial",
+    "missing",
+    "not_applicable",
+}
+
+
 def reflect_match_result(match_result):
     issues = []
 
@@ -9,6 +17,20 @@ def reflect_match_result(match_result):
         status = item.get("match_status")
         evidence = item.get("evidence", [])
 
+        if status not in VALID_MATCH_STATUSES:
+            issues.append(
+                f"{requirement}：未知匹配状态 {status}"
+            )
+            continue
+
+        if status == "not_applicable":
+            if evidence:
+                issues.append(
+                    f"{requirement}："
+                    "not_applicable 不应包含证据"
+                )
+            continue
+
         if status in {"matched", "partial"} and not evidence:
             issues.append(
                 f"{requirement}：状态为 {status}，但没有证据"
@@ -16,10 +38,6 @@ def reflect_match_result(match_result):
         elif status == "missing" and evidence:
             issues.append(
                 f"{requirement}：标记缺失，却返回了证据"
-            )
-        elif status not in {"matched", "partial", "missing"}:
-            issues.append(
-                f"{requirement}：未知匹配状态 {status}"
             )
 
         for evidence_item in evidence:
